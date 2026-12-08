@@ -1,5 +1,16 @@
 """Pass-at-k and paired, family-stratified intervals."""
 
+import math
+import random
+
+
+def _is_strict_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_real(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
 
 def pass_at_k(n: int, c: int, k: int) -> float:
     """Trả ước lượng pass@k, xem slide 89–90.
@@ -9,11 +20,13 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     không hoàn lại trong n mẫu có c đúng, xác suất đó bằng 0 khi n-c < k.
     Trả float. Ví dụ n=4, c=2, k=2 cho 5/6.
     """
-    # Pseudo-code
-    # 1. Kiểm tra miền -> ValueError.
-    # 2. Nếu n - c < k: return 1.0
-    # 3. return 1 - C(n - c, k) / C(n, k)      (math.comb)
-    raise NotImplementedError("TODO CP4: pass_at_k")
+    if not (_is_strict_int(n) and _is_strict_int(c) and _is_strict_int(k)):
+        raise ValueError("n, c, and k must be ints (not bool)")
+    if not (1 <= k <= n and 0 <= c <= n):
+        raise ValueError("Require 1 <= k <= n and 0 <= c <= n")
+    if n - c < k:
+        return 1.0
+    return float(1.0 - math.comb(n - c, k) / math.comb(n, k))
 
 
 def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[str, str],
@@ -33,15 +46,70 @@ def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[st
     2000 vòng, chỉ số là 49 và 1949. Nếu mọi delta là 0.25, cả ba số
     trả về đều bằng 0.25, kể cả họ một phần tử.
     """
-    # Pseudo-code
-    # 1. Kiểm tra ba dict cùng tập id, iters, seed -> ValueError.
-    # 2. delta[id] = a[id] - b[id]; gom delta theo family (family và id đều sắp tăng).
-    # 3. rng = random.Random(seed)
-    # 4. Lặp iters vòng: trong mỗi family có m id, rút m lần rng.randrange(m)
-    #    (có hoàn lại); trung bình mọi delta đã rút -> một giá trị của vòng.
-    # 5. Sắp các giá trị vòng; lo, hi = phần tử thứ ceil(p * iters) - 1, p = 0.025 và 0.975.
-    # 6. return (trung bình delta gốc, lo, hi)
-    raise NotImplementedError("TODO CP4: paired_bootstrap")
+    if not (isinstance(a, dict) and isinstance(b, dict) and isinstance(families, dict)):
+        raise ValueError("a, b, and families must be dicts")
+    if not a or set(a.keys()) != set(b.keys()) or set(a.keys()) != set(families.keys()):
+        raise ValueError("a, b, and families must be non-empty dicts with identical keys")
+    if not _is_strict_int(iters) or iters < 1:
+        raise ValueError("iters must be a positive int")
+    if not _is_strict_int(seed):
+        raise ValueError("seed must be an int")
+
+    by_family: dict[str, list[str]] = {}
+    for item_id in a:
+        if not isinstance(item_id, str) or not item_id.strip():
+            raise ValueError("All IDs must be non-empty strings")
+        if not _is_finite_real(a[item_id]) or not _is_finite_real(b[item_id]):
+            raise ValueError("Values in a and b must be finite real numbers")
+        fam = families[item_id]
+        if not isinstance(fam, str) or not fam.strip():
+            raise ValueError("Family names must be non-empty strings")
+        by_family.setdefault(fam, []).append(item_id)
+
+    sorted_fams = sorted(by_family)
+    fam_deltas: list[list[float]] = []
+    all_deltas: list[float] = []
+    for fam in sorted_fams:
+        ids_in_fam = sorted(by_family[fam])
+        deltas = [float(a[item_id]) - float(b[item_id]) for item_id in ids_in_fam]
+        fam_deltas.append(deltas)
+        all_deltas.extend(deltas)
+
+    total_n = len(all_deltas)
+    point = sum(all_deltas) / total_n
+
+    rng = random.Random(seed)
+    boot_means: list[float] = []
+    for _ in range(iters):
+        total = 0.0
+        for deltas in fam_deltas:
+            m = len(deltas)
+            for _ in range(m):
+                total += deltas[rng.randrange(m)]
+        boot_means.append(total / total_n)
+
+    boot_means.sort()
+    lo_idx = min(max(math.ceil(0.025 * iters) - 1, 0), iters - 1)
+    hi_idx = min(max(math.ceil(0.975 * iters) - 1, 0), iters - 1)
+    return float(point), float(boot_means[lo_idx]), float(boot_means[hi_idx])
+
+
+def _aggregate_group(group_ids: dict[str, list[dict]], ks: list[int]) -> dict:
+    all_rows = [row for rows in group_ids.values() for row in rows]
+    greedy_rows = [row for row in all_rows if row["greedy"]]
+    result: dict = {}
+    for k in ks:
+        scores = []
+        for rows in group_ids.values():
+            sampled = [row for row in rows if not row["greedy"]]
+            c = sum(row["correct"] for row in sampled)
+            scores.append(pass_at_k(len(sampled), c, k))
+        result[f"pass_at_{k}"] = float(sum(scores) / len(scores))
+    result["greedy_accuracy"] = float(sum(row["correct"] for row in greedy_rows) / len(greedy_rows))
+    result["format_rate"] = float(sum(1 for row in all_rows if row["formatted"]) / len(all_rows))
+    result["truncation_rate"] = float(sum(1 for row in all_rows if row["truncated"]) / len(all_rows))
+    result["mean_length"] = float(sum(row["length"] for row in all_rows) / len(all_rows))
+    return result
 
 
 def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
@@ -61,11 +129,84 @@ def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
     Không làm tròn. Ví dụ bốn mẫu thường, hai correct, một greedy đúng
     có pass_at_1=0.5, pass_at_4=1.0 và greedy_accuracy=1.0.
     """
-    # Pseudo-code
-    # 1. Kiểm tra schema và miền -> ValueError. rows rỗng -> {}.
-    # 2. Gom rows theo checkpoint. Với mỗi checkpoint (và với mỗi family trong by_family):
-    #        pass_at_k: với mỗi id, n = số mẫu thường (greedy=False), c = số đúng;
-    #                   trung bình pass_at_k(n, c, k) trên các id
-    #        greedy_accuracy: trung bình correct trên các dòng greedy
-    #        format_rate, truncation_rate, mean_length: trung bình trên mọi dòng
-    raise NotImplementedError("TODO CP4: summarize")
+    if isinstance(k_list, (str, bytes, dict)):
+        raise ValueError("k_list must be a sequence of unique positive ints")
+    try:
+        ks = list(k_list)
+    except TypeError as exc:
+        raise ValueError("k_list must be iterable") from exc
+    if not ks or any(not _is_strict_int(k) or k < 1 for k in ks) or len(set(ks)) != len(ks):
+        raise ValueError("k_list must contain unique positive ints")
+
+    if not isinstance(rows, list):
+        raise ValueError("rows must be a list")
+    if not rows:
+        return {}
+
+    by_cp: dict[str, dict[str, list[dict]]] = {}
+    pair_family: dict[tuple[str, str], str] = {}
+    pair_sample_idxs: dict[tuple[str, str], set[int]] = {}
+
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Each row must be a dict")
+        cp = row.get("checkpoint")
+        fam = row.get("family")
+        item_id = row.get("id")
+        sample_idx = row.get("sample_idx")
+        greedy = row.get("greedy")
+        formatted = row.get("formatted")
+        truncated = row.get("truncated")
+        correct = row.get("correct")
+        length = row.get("length")
+
+        if not isinstance(cp, str) or not cp.strip():
+            raise ValueError("checkpoint must be a non-empty str")
+        if not isinstance(fam, str) or not fam.strip():
+            raise ValueError("family must be a non-empty str")
+        if not isinstance(item_id, str) or not item_id.strip():
+            raise ValueError("id must be a non-empty str")
+        if not _is_strict_int(sample_idx) or sample_idx < 0:
+            raise ValueError("sample_idx must be a non-negative int")
+        if not (isinstance(greedy, bool) and isinstance(formatted, bool) and isinstance(truncated, bool)):
+            raise ValueError("greedy, formatted, and truncated must be bool")
+        if not _is_strict_int(correct) or correct not in (0, 1):
+            raise ValueError("correct must be int 0 or 1")
+        if not _is_strict_int(length) or length < 0:
+            raise ValueError("length must be a non-negative int")
+
+        pair = (cp, item_id)
+        if pair in pair_family and pair_family[pair] != fam:
+            raise ValueError(f"Inconsistent family for {pair}")
+        pair_family[pair] = fam
+
+        seen_idxs = pair_sample_idxs.setdefault(pair, set())
+        if sample_idx in seen_idxs:
+            raise ValueError(f"Duplicate sample_idx {sample_idx} for {pair}")
+        seen_idxs.add(sample_idx)
+
+        by_cp.setdefault(cp, {}).setdefault(item_id, []).append(row)
+
+    max_k = max(ks)
+    for cp, id_map in by_cp.items():
+        for item_id, item_rows in id_map.items():
+            greedy_count = sum(1 for r in item_rows if r["greedy"])
+            sampled_count = len(item_rows) - greedy_count
+            if greedy_count != 1:
+                raise ValueError(f"Pair ({cp}, {item_id}) must have exactly 1 greedy row, got {greedy_count}")
+            if sampled_count < 1 or max_k > sampled_count:
+                raise ValueError(f"Pair ({cp}, {item_id}) has {sampled_count} sampled rows, need >= {max_k}")
+
+    summary: dict = {}
+    for cp in sorted(by_cp):
+        id_map = by_cp[cp]
+        cp_metrics = _aggregate_group(id_map, ks)
+        by_fam_ids: dict[str, dict[str, list[dict]]] = {}
+        for item_id, item_rows in id_map.items():
+            fam = pair_family[(cp, item_id)]
+            by_fam_ids.setdefault(fam, {})[item_id] = item_rows
+        cp_metrics["by_family"] = {
+            fam: _aggregate_group(by_fam_ids[fam], ks) for fam in sorted(by_fam_ids)
+        }
+        summary[cp] = cp_metrics
+    return summary
