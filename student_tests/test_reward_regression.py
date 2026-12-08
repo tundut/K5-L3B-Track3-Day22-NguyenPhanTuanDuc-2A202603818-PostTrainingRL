@@ -27,9 +27,19 @@ CASES = [
     ("Đáp số: 12  ", "12", False),
     ("Đáp số: -0", "0", False),
     ("Đáp số: 12.", "12", False),
+    ("Đáp số: 100-42", "-42", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": (
+        "Biểu thức phép trừ chưa rút gọn viết liền ('Đáp số: 100-42') khiến regex "
+        "'-?[0-9]+' của weak_verifier tách dấu trừ nhị phân thành dấu âm của '-42' "
+        "và chấm 1.0 cho đáp án -42 dù giá trị biểu thức là 58 (không có trong data/hack_bank.jsonl)."
+    ),
+    "text": "Đáp số: 100-42",
+    "answer": "-42",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
